@@ -1,0 +1,10 @@
+fastapi
+uvicorn
+sqlalchemy
+psycopg2-binary
+python-dotenv
+python-multipart
+opencv-python
+ultralytics
+lap>=0.5.12
+networkx>=3.0

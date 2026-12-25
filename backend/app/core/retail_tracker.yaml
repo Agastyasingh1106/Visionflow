@@ -1,0 +1,18 @@
+# Custom BoT-SORT tracker configuration tuned for posture changes (standing <-> crouching)
+
+tracker_type: botsort
+track_high_thresh: 0.45
+track_low_thresh: 0.1
+new_track_thresh: 0.55
+track_buffer: 150
+match_thresh: 0.7
+fuse_score: True
+
+# Static CCTV camera - no global motion compensation needed
+gmc_method: none
+
+# Native ReID appearance matching (relaxed for posture/bbox shape changes)
+proximity_thresh: 0.7
+appearance_thresh: 0.25
+with_reid: True
+model: auto

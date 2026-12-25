@@ -1,0 +1,60 @@
+import logging
+from collections.abc import AsyncGenerator
+from contextlib import asynccontextmanager
+
+from fastapi import FastAPI
+from fastapi.middleware.cors import CORSMiddleware
+
+from app.api.routes import anomaly, detections, events, interactions, tracks, videos, zones
+from app.core.config import settings
+from app.core.database import Base, engine
+from app.core.migrations import run_schema_migrations
+from app.models import db_models  # noqa: F401 - register ORM models before create_all
+
+logging.basicConfig(
+    level=logging.INFO,
+    format="%(asctime)s | %(levelname)-8s | %(name)s | %(message)s",
+)
+logger = logging.getLogger(__name__)
+
+
+@asynccontextmanager
+async def lifespan(_app: FastAPI) -> AsyncGenerator[None, None]:
+    settings.ensure_directories()
+    logger.info("Initializing database tables and schema migrations...")
+    Base.metadata.create_all(bind=engine)
+    run_schema_migrations(engine)
+    logger.info("VisionFlow API (Phase 3) ready.")
+    yield
+
+
+app = FastAPI(
+    title="VisionFlow API",
+    description=(
+        "Phase 3: Event reconstruction engine, evidence linking, "
+        "and NetworkX Event Relationship Graph API."
+    ),
+    version="0.3.0",
+    lifespan=lifespan,
+)
+
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=settings.CORS_ORIGINS,
+    allow_credentials=True,
+    allow_methods=["*"],
+    allow_headers=["*"],
+)
+
+app.include_router(videos.router, prefix="/api")
+app.include_router(detections.router, prefix="/api")
+app.include_router(tracks.router, prefix="/api")
+app.include_router(zones.router, prefix="/api")
+app.include_router(interactions.router, prefix="/api")
+app.include_router(events.router, prefix="/api")
+app.include_router(anomaly.router, prefix="/api")
+
+
+@app.get("/api/health", tags=["health"])
+def health_check() -> dict[str, str]:
+    return {"status": "ok", "phase": "3"}
