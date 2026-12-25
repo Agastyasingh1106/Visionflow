@@ -19,9 +19,9 @@ build/
 .env.*.local
 
 # Storage (large binary files)
-storage/videos/
-storage/thumbnails/
-storage/evidence/
+backend/storage/videos/
+backend/storage/thumbnails/
+backend/storage/evidence/
 
 # Model weights
 *.pt
