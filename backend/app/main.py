@@ -24,17 +24,17 @@ async def lifespan(_app: FastAPI) -> AsyncGenerator[None, None]:
     logger.info("Initializing database tables and schema migrations...")
     Base.metadata.create_all(bind=engine)
     run_schema_migrations(engine)
-    logger.info("VisionFlow API (Phase 3) ready.")
+    logger.info("VisionFlow API (Phase 4) ready.")
     yield
 
 
 app = FastAPI(
     title="VisionFlow API",
     description=(
-        "Phase 3: Event reconstruction engine, evidence linking, "
-        "and NetworkX Event Relationship Graph API."
+        "Phase 4: Event reconstruction, NetworkX Event Relationship Graph, "
+        "and deterministic review-priority anomaly scoring."
     ),
-    version="0.3.0",
+    version="0.4.0",
     lifespan=lifespan,
 )
 
@@ -57,4 +57,4 @@ app.include_router(anomaly.router, prefix="/api")
 
 @app.get("/api/health", tags=["health"])
 def health_check() -> dict[str, str]:
-    return {"status": "ok", "phase": "3"}
+    return {"status": "ok", "phase": "4"}

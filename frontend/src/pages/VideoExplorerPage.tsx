@@ -13,7 +13,9 @@ import {
   Maximize2,
   Minimize2,
   Pentagon,
+  Plus,
   RefreshCw,
+  ShieldAlert,
   SlidersHorizontal,
   Sparkles,
   Table2,
@@ -25,9 +27,13 @@ import {
 } from 'lucide-react';
 import {
   analyzeInteractions,
+  createAnomalyRule,
   createZone,
+  deleteAnomalyRule,
   deleteVideo,
   deleteZone,
+  fetchAnomalyFlags,
+  fetchAnomalyRules,
   fetchDetections,
   fetchEventGraph,
   fetchEvents,
@@ -39,6 +45,11 @@ import {
   reconstructEvents,
   reprocessVideo,
   resolveApiUrl,
+  runAnomalyDetection,
+  updateAnomalyFlagReview,
+  updateAnomalyRule,
+  type AnomalyFlagItem,
+  type AnomalyRuleItem,
 } from '../api';
 import { EventGraphView } from '../components/EventGraphView';
 import { StatusBadge } from '../components/StatusBadge';
@@ -64,7 +75,19 @@ import {
   ZONE_TYPES,
 } from '../utils';
 
-type SidebarTab = 'detections' | 'tracks' | 'interactions' | 'events' | 'graph';
+type SidebarTab = 'detections' | 'tracks' | 'interactions' | 'events' | 'graph' | 'anomalies';
+
+const SEVERITY_BADGE_CLASS: Record<'low' | 'medium' | 'high', string> = {
+  low: 'bg-sky-500/15 text-sky-300 border-sky-500/30',
+  medium: 'bg-amber-500/15 text-amber-300 border-amber-500/35',
+  high: 'bg-rose-500/15 text-rose-300 border-rose-500/40',
+};
+
+const FLAG_REVIEW_BADGE_CLASS: Record<'unreviewed' | 'acknowledged' | 'dismissed', string> = {
+  unreviewed: 'bg-slate-800 text-slate-300 border-slate-700',
+  acknowledged: 'bg-emerald-500/15 text-emerald-300 border-emerald-500/30',
+  dismissed: 'bg-slate-700/40 text-slate-400 border-slate-700',
+};
 
 interface FrameBucket {
   timestampMs: number;
@@ -147,6 +170,14 @@ export function VideoExplorerPage() {
   const [interactions, setInteractions] = useState<InteractionItem[]>([]);
   const [events, setEvents] = useState<EventItem[]>([]);
   const [graph, setGraph] = useState<GraphResponse>({ nodes: [], edges: [] });
+  const [anomalyRules, setAnomalyRules] = useState<AnomalyRuleItem[]>([]);
+  const [anomalyFlags, setAnomalyFlags] = useState<AnomalyFlagItem[]>([]);
+  const [newRuleType, setNewRuleType] = useState<'restricted_area_entry' | 'unattended_object'>(
+    'restricted_area_entry'
+  );
+  const [newRuleDurationSec, setNewRuleDurationSec] = useState<string>('30');
+  const [runningAnomaly, setRunningAnomaly] = useState(false);
+  const [savingRule, setSavingRule] = useState(false);
 
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -232,6 +263,8 @@ export function VideoExplorerPage() {
     setInteractions([]);
     setEvents([]);
     setGraph({ nodes: [], edges: [] });
+    setAnomalyRules([]);
+    setAnomalyFlags([]);
     setGraphEventFilter('');
     setGraphTrackFilter('');
     setSelectedClass('all');
@@ -270,14 +303,18 @@ export function VideoExplorerPage() {
       fetchInteractions(videoId),
       fetchEvents(videoId),
       fetchEventGraph(videoId),
+      fetchAnomalyRules(videoId),
+      fetchAnomalyFlags(videoId),
     ])
-      .then(([detRows, trackRows, interactionRows, eventRows, graphData]) => {
+      .then(([detRows, trackRows, interactionRows, eventRows, graphData, ruleRows, flagRows]) => {
         if (cancelled) return;
         setDetections(detRows);
         setTracks(trackRows);
         setInteractions(interactionRows);
         setEvents(eventRows);
         setGraph(graphData);
+        setAnomalyRules(ruleRows);
+        setAnomalyFlags(flagRows);
       })
       .catch((err) => {
         if (!cancelled) {
@@ -728,6 +765,81 @@ export function VideoExplorerPage() {
     }
   };
 
+  const handleAddAnomalyRule = async () => {
+    if (!videoId) return;
+    setSavingRule(true);
+    setActionMessage(null);
+    try {
+      const configJson: Record<string, unknown> =
+        newRuleType === 'unattended_object'
+          ? { unattended_duration_ms: Math.max(1000, Math.round((Number(newRuleDurationSec) || 30) * 1000)) }
+          : {};
+      const created = await createAnomalyRule(videoId, {
+        rule_type: newRuleType,
+        enabled: true,
+        config_json: configJson,
+      });
+      setAnomalyRules((prev) => [...prev, created]);
+      setActionMessage(`Added anomaly rule "${created.rule_type.replace(/_/g, ' ')}".`);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Failed to create anomaly rule.');
+    } finally {
+      setSavingRule(false);
+    }
+  };
+
+  const handleToggleAnomalyRule = async (rule: AnomalyRuleItem) => {
+    try {
+      const updated = await updateAnomalyRule(rule.id, { enabled: !rule.enabled });
+      setAnomalyRules((prev) => prev.map((r) => (r.id === updated.id ? updated : r)));
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Failed to update anomaly rule.');
+    }
+  };
+
+  const handleDeleteAnomalyRule = async (ruleId: string) => {
+    try {
+      await deleteAnomalyRule(ruleId);
+      setAnomalyRules((prev) => prev.filter((r) => r.id !== ruleId));
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Failed to delete anomaly rule.');
+    }
+  };
+
+  const handleRunAnomalyDetection = async () => {
+    if (!videoId) return;
+    setRunningAnomaly(true);
+    setActionMessage(null);
+    try {
+      const res = await runAnomalyDetection(videoId);
+      setAnomalyFlags(res.flags);
+      setActiveTab('anomalies');
+      setActionMessage(
+        res.flags.length === 0
+          ? anomalyRules.some((r) => r.enabled)
+            ? 'Anomaly check complete: 0 flags triggered by current enabled rules.'
+            : 'No enabled anomaly rules configured. Add a rule in the Anomalies tab first.'
+          : `Anomaly check complete: ${res.flags.length} review-priority flag${res.flags.length === 1 ? '' : 's'} generated.`
+      );
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Failed to run anomaly detection.');
+    } finally {
+      setRunningAnomaly(false);
+    }
+  };
+
+  const handleUpdateFlagReview = async (
+    flagId: number,
+    status: 'unreviewed' | 'acknowledged' | 'dismissed'
+  ) => {
+    try {
+      const updated = await updateAnomalyFlagReview(flagId, status);
+      setAnomalyFlags((prev) => prev.map((f) => (f.id === updated.id ? updated : f)));
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Failed to update flag review status.');
+    }
+  };
+
   const handleReprocess = async () => {
     if (!videoId) return;
     setReprocessing(true);
@@ -740,6 +852,7 @@ export function VideoExplorerPage() {
       setInteractions([]);
       setEvents([]);
       setGraph({ nodes: [], edges: [] });
+      setAnomalyFlags([]);
       setActionMessage('Queued tracking & pose reprocessing…');
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Failed to reprocess video.');
@@ -1059,6 +1172,20 @@ export function VideoExplorerPage() {
                   )}
                   Reconstruct Events
                 </button>
+
+                <button
+                  type="button"
+                  disabled={runningAnomaly || video.status !== 'completed'}
+                  onClick={() => void handleRunAnomalyDetection()}
+                  className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg border border-amber-500/50 bg-amber-500/15 px-3 py-1.5 text-xs font-semibold text-amber-200 transition hover:bg-amber-500/25 disabled:cursor-not-allowed disabled:opacity-50"
+                >
+                  {runningAnomaly ? (
+                    <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                  ) : (
+                    <ShieldAlert className="h-3.5 w-3.5" />
+                  )}
+                  Run Anomaly Check
+                </button>
               </div>
             </div>
 
@@ -1236,6 +1363,13 @@ export function VideoExplorerPage() {
               icon={<GitFork className="h-3.5 w-3.5" />}
               label="Graph"
               count={graph.nodes.length}
+            />
+            <TabButton
+              active={activeTab === 'anomalies'}
+              onClick={() => setActiveTab('anomalies')}
+              icon={<ShieldAlert className="h-3.5 w-3.5" />}
+              label="Flags"
+              count={anomalyFlags.length}
             />
           </div>
 
@@ -1613,6 +1747,201 @@ export function VideoExplorerPage() {
                   onPreviewEvidence={(url, title) => setEvidencePreview({ url, title })}
                   compact
                 />
+              </div>
+            )}
+
+            {activeTab === 'anomalies' && (
+              <div className="space-y-3 p-3">
+                {/* Rules Configuration */}
+                <div className="space-y-2.5 rounded-xl border border-slate-800 bg-slate-950/60 p-3">
+                  <div className="flex items-center justify-between">
+                    <span className="text-[11px] font-semibold uppercase tracking-wider text-slate-300">
+                      Anomaly Rules ({anomalyRules.length})
+                    </span>
+                    <button
+                      type="button"
+                      disabled={runningAnomaly || video.status !== 'completed'}
+                      onClick={() => void handleRunAnomalyDetection()}
+                      className="inline-flex cursor-pointer items-center gap-1 rounded-md border border-amber-500/40 bg-amber-500/15 px-2 py-1 text-[10px] font-semibold text-amber-200 hover:bg-amber-500/25 disabled:opacity-50"
+                    >
+                      {runningAnomaly && <Loader2 className="h-3 w-3 animate-spin" />}
+                      Run Rules
+                    </button>
+                  </div>
+
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    <select
+                      value={newRuleType}
+                      onChange={(e) =>
+                        setNewRuleType(e.target.value as 'restricted_area_entry' | 'unattended_object')
+                      }
+                      className="min-w-0 flex-1 rounded-lg border border-slate-700 bg-slate-900 px-2 py-1.5 text-[11px] text-white focus:border-amber-400 focus:outline-none"
+                    >
+                      <option value="restricted_area_entry">Restricted Area Entry</option>
+                      <option value="unattended_object">Unattended Object</option>
+                    </select>
+                    {newRuleType === 'unattended_object' && (
+                      <input
+                        type="number"
+                        min={1}
+                        step={1}
+                        value={newRuleDurationSec}
+                        onChange={(e) => setNewRuleDurationSec(e.target.value)}
+                        title="Unattended duration threshold (seconds)"
+                        className="w-16 rounded-lg border border-slate-700 bg-slate-900 px-2 py-1.5 font-mono text-[11px] text-white focus:border-amber-400 focus:outline-none"
+                        placeholder="sec"
+                      />
+                    )}
+                    <button
+                      type="button"
+                      disabled={savingRule}
+                      onClick={() => void handleAddAnomalyRule()}
+                      className="inline-flex cursor-pointer items-center gap-1 rounded-lg bg-amber-500 px-2.5 py-1.5 text-[11px] font-semibold text-slate-950 hover:bg-amber-400 disabled:opacity-50"
+                    >
+                      <Plus className="h-3 w-3" />
+                      Add
+                    </button>
+                  </div>
+
+                  {anomalyRules.length === 0 ? (
+                    <p className="text-[11px] text-slate-500">
+                      No rules yet. Add Restricted Area Entry (uses your restricted zones) or Unattended Object (checks bags/suitcases).
+                    </p>
+                  ) : (
+                    <div className="space-y-1.5">
+                      {anomalyRules.map((rule) => {
+                        const durMs =
+                          typeof rule.config_json?.unattended_duration_ms === 'number'
+                            ? rule.config_json.unattended_duration_ms
+                            : null;
+                        return (
+                          <div
+                            key={rule.id}
+                            className="flex items-center justify-between gap-2 rounded-lg border border-slate-800 bg-slate-900/70 px-2.5 py-1.5 text-[11px]"
+                          >
+                            <label className="flex min-w-0 flex-1 cursor-pointer items-center gap-2">
+                              <input
+                                type="checkbox"
+                                checked={rule.enabled}
+                                onChange={() => void handleToggleAnomalyRule(rule)}
+                                className="h-3.5 w-3.5 accent-amber-400"
+                              />
+                              <span
+                                className={`truncate ${
+                                  rule.enabled ? 'text-slate-200' : 'text-slate-500 line-through'
+                                }`}
+                              >
+                                {rule.rule_type.replace(/_/g, ' ')}
+                                {durMs !== null ? ` (>=${Math.round(durMs / 1000)}s)` : ''}
+                              </span>
+                            </label>
+                            <button
+                              type="button"
+                              onClick={() => void handleDeleteAnomalyRule(rule.id)}
+                              title="Delete rule"
+                              className="cursor-pointer text-slate-500 transition hover:text-rose-400"
+                            >
+                              <Trash2 className="h-3 w-3" />
+                            </button>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  )}
+                </div>
+
+                {/* Review-Priority Flags */}
+                <p className="text-[10px] leading-relaxed text-slate-500">
+                  Priority score indicates human review urgency only — never probability of intent or theft.
+                </p>
+
+                {anomalyFlags.length === 0 ? (
+                  <EmptyState text='No anomaly flags generated yet. Enable a rule above and click "Run Rules".' />
+                ) : (
+                  <div className="space-y-2.5">
+                    {anomalyFlags.map((flag) => (
+                      <div
+                        key={flag.id}
+                        className="space-y-2 rounded-xl border border-slate-800 bg-slate-900/80 p-3 text-xs"
+                      >
+                        <div className="flex flex-wrap items-center justify-between gap-1.5">
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            <span
+                              className={`inline-flex rounded-full border px-2 py-0.5 text-[10px] font-semibold uppercase ${SEVERITY_BADGE_CLASS[flag.severity]}`}
+                            >
+                              {flag.severity}
+                            </span>
+                            <span className="font-mono text-[11px] font-semibold text-white">
+                              Priority {(flag.priority_score * 100).toFixed(0)}%
+                            </span>
+                          </div>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              if (flag.track_id) setSelectedTrackId(flag.track_id);
+                              handleSeekTo(flag.start_ms);
+                            }}
+                            className="cursor-pointer rounded bg-cyan-500/15 px-2 py-0.5 font-mono text-[10px] text-cyan-300 hover:bg-cyan-500/25"
+                          >
+                            {formatTimestampMs(flag.start_ms)}
+                            {flag.end_ms > flag.start_ms ? `–${formatTimestampMs(flag.end_ms)}` : ''}
+                          </button>
+                        </div>
+
+                        <div className="flex flex-wrap items-center gap-2 text-[11px]">
+                          {flag.track_id && (
+                            <span className="font-mono font-semibold text-slate-200">
+                              {flag.track_id}
+                            </span>
+                          )}
+                          <span
+                            className={`inline-flex rounded border px-1.5 py-0.5 text-[9px] font-medium uppercase ${FLAG_REVIEW_BADGE_CLASS[flag.review_status]}`}
+                          >
+                            {flag.review_status}
+                          </span>
+                        </div>
+
+                        <p className="text-[11px] leading-relaxed text-slate-300">
+                          {flag.description}
+                        </p>
+
+                        <div className="flex flex-wrap gap-1.5 border-t border-slate-800/80 pt-2">
+                          <button
+                            type="button"
+                            onClick={() => void handleUpdateFlagReview(flag.id, 'acknowledged')}
+                            className={`cursor-pointer rounded-md border px-2 py-1 text-[10px] font-medium transition ${
+                              flag.review_status === 'acknowledged'
+                                ? 'border-emerald-400 bg-emerald-500/25 text-emerald-100'
+                                : 'border-slate-700 bg-slate-800 text-slate-300 hover:border-emerald-500/40'
+                            }`}
+                          >
+                            Acknowledge
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => void handleUpdateFlagReview(flag.id, 'dismissed')}
+                            className={`cursor-pointer rounded-md border px-2 py-1 text-[10px] font-medium transition ${
+                              flag.review_status === 'dismissed'
+                                ? 'border-slate-500 bg-slate-700 text-white'
+                                : 'border-slate-700 bg-slate-800 text-slate-300 hover:border-slate-500'
+                            }`}
+                          >
+                            Dismiss
+                          </button>
+                          {flag.review_status !== 'unreviewed' && (
+                            <button
+                              type="button"
+                              onClick={() => void handleUpdateFlagReview(flag.id, 'unreviewed')}
+                              className="cursor-pointer rounded-md border border-slate-700 bg-slate-900 px-2 py-1 text-[10px] text-slate-400 hover:text-white"
+                            >
+                              Reset
+                            </button>
+                          )}
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                )}
               </div>
             )}
           </div>

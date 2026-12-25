@@ -303,7 +303,9 @@ export async function fetchAnomalyFlags(videoId: string): Promise<AnomalyFlagIte
 }
 
 export async function runAnomalyDetection(videoId: string): Promise<AnomalyRunResponse> {
-  const res = await fetch(`${API_BASE_URL}/api/videos/${videoId}/run-anomaly-detection`);
+  const res = await fetch(`${API_BASE_URL}/api/videos/${videoId}/run-anomaly-detection`, {
+    method: 'POST',
+  });
   if (!res.ok) {
     throw new Error(`Failed to run anomaly detection (${res.status})`);
   }
@@ -318,7 +320,10 @@ export async function fetchAnomalyFlag(flagId: number): Promise<AnomalyFlagItem>
   return res.json();
 }
 
-export async function updateAnomalyFlagReview(flagId: number, status: 'unreviewed' | 'acknowledged' | 'dismissed'): Promise<void> {
+export async function updateAnomalyFlagReview(
+  flagId: number,
+  status: 'unreviewed' | 'acknowledged' | 'dismissed'
+): Promise<AnomalyFlagItem> {
   const res = await fetch(`${API_BASE_URL}/api/anomaly-flags/${flagId}`, {
     method: 'PATCH',
     headers: { 'Content-Type': 'application/json' },
@@ -327,6 +332,7 @@ export async function updateAnomalyFlagReview(flagId: number, status: 'unreviewe
   if (!res.ok) {
     throw new Error(`Failed to update anomaly flag review status (${res.status})`);
   }
+  return res.json();
 }
 
 export function uploadVideo(

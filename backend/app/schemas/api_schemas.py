@@ -255,6 +255,10 @@ class AnomalyFlagResponse(BaseModel):
     created_at: datetime
 
 
+class AnomalyFlagReviewUpdateRequest(BaseModel):
+    review_status: AnomalyReviewStatus
+
+
 class AnomalyRunResponse(BaseModel):
     flags: list[AnomalyFlagResponse]
     rule_counts: dict[str, int]

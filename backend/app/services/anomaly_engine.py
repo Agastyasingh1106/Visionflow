@@ -69,6 +69,16 @@ def _classify_severity(score: float) -> str:
     return "low"
 
 
+def get_all_anomaly_rules(db: Session, video_id: uuid.UUID) -> list[AnomalyRule]:
+    """Return all rules applying to this video (enabled and disabled)."""
+    stmt = (
+        select(AnomalyRule)
+        .where((AnomalyRule.video_id == video_id) | (AnomalyRule.video_id.is_(None)))
+        .order_by(AnomalyRule.created_at.asc())
+    )
+    return list(db.scalars(stmt).all())
+
+
 def get_enabled_anomaly_rules(db: Session, video_id: uuid.UUID) -> list[AnomalyRule]:
     """Return enabled rules applying to this video (video-scoped plus store-wide)."""
     stmt = (
