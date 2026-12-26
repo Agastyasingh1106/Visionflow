@@ -15,6 +15,7 @@ import {
   Pentagon,
   Plus,
   RefreshCw,
+  ScanSearch,
   ShieldAlert,
   SlidersHorizontal,
   Sparkles,
@@ -46,8 +47,10 @@ import {
   reprocessVideo,
   resolveApiUrl,
   runAnomalyDetection,
+  scanVideoWithVLM,
   updateAnomalyFlagReview,
   updateAnomalyRule,
+  verifyEventWithVLM,
   type AnomalyFlagItem,
   type AnomalyRuleItem,
 } from '../api';
@@ -178,6 +181,8 @@ export function VideoExplorerPage() {
   const [newRuleDurationSec, setNewRuleDurationSec] = useState<string>('30');
   const [runningAnomaly, setRunningAnomaly] = useState(false);
   const [savingRule, setSavingRule] = useState(false);
+  const [verifyingEventId, setVerifyingEventId] = useState<string | null>(null);
+  const [scanningVLM, setScanningVLM] = useState(false);
 
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -840,6 +845,71 @@ export function VideoExplorerPage() {
     }
   };
 
+  const handleVerifyEventWithVLM = async (eventId: string, eventCode: string) => {
+    setVerifyingEventId(eventId);
+    setActionMessage(null);
+    setError(null);
+    try {
+      const result = await verifyEventWithVLM(eventId);
+      setEvents((prev) =>
+        prev.map((ev) => (ev.id === eventId ? { ...ev, vlm_verification: result } : ev))
+      );
+      if (result.vlm_status === 'verified') {
+        const verdict =
+          result.item_placed_into_clothing_or_bag === true
+            ? `placed into ${result.location_on_body ?? 'clothing/bag'}`
+            : result.item_placed_into_clothing_or_bag === false
+              ? 'no clothing/bag placement observed'
+              : 'inconclusive';
+        setActionMessage(`VLM verification complete for ${eventCode}: ${verdict}.`);
+      } else if (result.vlm_status === 'unavailable') {
+        setActionMessage(`VLM unavailable for ${eventCode}: ${result.confidence_note}`);
+      } else {
+        setActionMessage(`VLM check (${result.vlm_status}) for ${eventCode}: ${result.confidence_note}`);
+      }
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Failed to verify event with VLM.');
+    } finally {
+      setVerifyingEventId(null);
+    }
+  };
+
+  const handleScanVideoWithVLM = async () => {
+    if (!videoId) return;
+    setScanningVLM(true);
+    setActionMessage(null);
+    setError(null);
+    try {
+      const scanRes = await scanVideoWithVLM(videoId);
+      const [refreshedEvents, refreshedGraph] = await Promise.all([
+        fetchEvents(videoId),
+        fetchEventGraph(videoId),
+      ]);
+      setEvents(refreshedEvents);
+      setGraph(refreshedGraph);
+      setActiveTab('events');
+
+      if (scanRes.status === 'unavailable' || scanRes.status === 'disabled') {
+        const firstNote = scanRes.results[0]?.verification?.confidence_note;
+        setActionMessage(
+          firstNote ?? `VLM scan ${scanRes.status}. Check that LM Studio is running.`
+        );
+      } else if (scanRes.events_created > 0) {
+        setActionMessage(
+          `VLM scan complete (${scanRes.windows_scanned} window${scanRes.windows_scanned === 1 ? '' : 's'}): created ${scanRes.events_created} concealment candidate event${scanRes.events_created === 1 ? '' : 's'}.`
+        );
+      } else {
+        setActionMessage(
+          `VLM scan complete (${scanRes.windows_scanned} window${scanRes.windows_scanned === 1 ? '' : 's'}): no clothing/bag placement observed.`
+        );
+      }
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Failed to scan video with VLM.');
+    } finally {
+      setScanningVLM(false);
+    }
+  };
+
   const handleReprocess = async () => {
     if (!videoId) return;
     setReprocessing(true);
@@ -929,6 +999,25 @@ export function VideoExplorerPage() {
             <MetaPill label="Tracks" value={`${tracks.length}`} />
             <MetaPill label="Events" value={`${events.length}`} />
           </div>
+          <button
+            type="button"
+            disabled={scanningVLM || video.status !== 'completed'}
+            onClick={() => void handleScanVideoWithVLM()}
+            title="Scan video directly with Qwen2.5-VL (works even when Signals and Events are 0)"
+            className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg border border-violet-500/50 bg-violet-500/15 px-3 py-1.5 text-xs font-semibold text-violet-200 transition hover:bg-violet-500/25 disabled:cursor-not-allowed disabled:opacity-50"
+          >
+            {scanningVLM ? (
+              <>
+                <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                Scanning VLM…
+              </>
+            ) : (
+              <>
+                <ScanSearch className="h-3.5 w-3.5" />
+                Scan with VLM
+              </>
+            )}
+          </button>
           <button
             type="button"
             onClick={() => {
@@ -1650,12 +1739,33 @@ export function VideoExplorerPage() {
                           </div>
                         )}
 
-                        {/* Evidence Frame Thumbnails */}
-                        {event.evidence.length > 0 && (
-                          <div className="space-y-1.5 border-t border-slate-800/80 pt-2.5">
+                        {/* Evidence Frame Thumbnails + Stage 2 VLM Button */}
+                        <div className="space-y-2 border-t border-slate-800/80 pt-2.5">
+                          <div className="flex flex-wrap items-center justify-between gap-2">
                             <p className="text-[10px] font-semibold uppercase tracking-wider text-slate-400">
                               Evidence Frames
                             </p>
+                            <button
+                              type="button"
+                              disabled={verifyingEventId !== null}
+                              onClick={() => void handleVerifyEventWithVLM(event.id, event.event_code)}
+                              className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg border border-violet-500/50 bg-violet-500/15 px-2.5 py-1 text-[11px] font-semibold text-violet-200 transition hover:bg-violet-500/25 disabled:cursor-not-allowed disabled:opacity-50"
+                            >
+                              {verifyingEventId === event.id ? (
+                                <>
+                                  <Loader2 className="h-3 w-3 animate-spin" />
+                                  Verifying grid…
+                                </>
+                              ) : (
+                                <>
+                                  <ScanSearch className="h-3 w-3" />
+                                  {event.vlm_verification ? 'Re-verify with VLM' : 'Verify with VLM'}
+                                </>
+                              )}
+                            </button>
+                          </div>
+
+                          {event.evidence.length > 0 && (
                             <div className="grid grid-cols-3 gap-2">
                               {event.evidence.map((ev) => {
                                 const imgUrl = resolveApiUrl(ev.image_url);
@@ -1690,8 +1800,109 @@ export function VideoExplorerPage() {
                                 );
                               })}
                             </div>
-                          </div>
-                        )}
+                          )}
+
+                          {/* Stage 2 VLM Verification Card */}
+                          {event.vlm_verification && (
+                            <div
+                              className={`space-y-2 rounded-xl border p-2.5 text-[11px] ${
+                                event.vlm_verification.vlm_status === 'verified'
+                                  ? event.vlm_verification.item_placed_into_clothing_or_bag === true
+                                    ? 'border-rose-500/40 bg-rose-950/25'
+                                    : 'border-emerald-500/35 bg-emerald-950/20'
+                                  : event.vlm_verification.vlm_status === 'unavailable'
+                                    ? 'border-amber-500/35 bg-amber-950/20'
+                                    : 'border-slate-700 bg-slate-950/60'
+                              }`}
+                            >
+                              <div className="flex flex-wrap items-center justify-between gap-1.5">
+                                <span className="text-[10px] font-semibold uppercase tracking-wider text-violet-200">
+                                  Stage 2 VLM Verification
+                                </span>
+                                <span
+                                  className={`rounded-full border px-2 py-0.5 text-[9px] font-semibold uppercase ${
+                                    event.vlm_verification.vlm_status === 'verified'
+                                      ? 'border-violet-400/40 bg-violet-500/20 text-violet-200'
+                                      : event.vlm_verification.vlm_status === 'unavailable'
+                                        ? 'border-amber-400/40 bg-amber-500/20 text-amber-200'
+                                        : 'border-slate-600 bg-slate-800 text-slate-300'
+                                  }`}
+                                >
+                                  {event.vlm_verification.vlm_status.replace(/_/g, ' ')}
+                                </span>
+                              </div>
+
+                              {event.vlm_verification.vlm_status === 'verified' && (
+                                <div className="flex flex-wrap items-center gap-1.5">
+                                  <span
+                                    className={`inline-flex items-center rounded-md border px-2 py-0.5 text-[10px] font-semibold ${
+                                      event.vlm_verification.item_placed_into_clothing_or_bag === true
+                                        ? 'border-rose-500/45 bg-rose-500/20 text-rose-200'
+                                        : event.vlm_verification.item_placed_into_clothing_or_bag === false
+                                          ? 'border-emerald-500/45 bg-emerald-500/20 text-emerald-200'
+                                          : 'border-slate-600 bg-slate-800 text-slate-200'
+                                    }`}
+                                  >
+                                    Placed in clothing/bag:{' '}
+                                    {event.vlm_verification.item_placed_into_clothing_or_bag === true
+                                      ? 'YES'
+                                      : event.vlm_verification.item_placed_into_clothing_or_bag === false
+                                        ? 'NO'
+                                        : 'UNCLEAR'}
+                                  </span>
+
+                                  {event.vlm_verification.location_on_body && (
+                                    <span className="rounded-md border border-slate-700 bg-slate-900 px-2 py-0.5 text-[10px] text-slate-200">
+                                      Location:{' '}
+                                      <strong className="font-mono text-cyan-300">
+                                        {event.vlm_verification.location_on_body}
+                                      </strong>
+                                    </span>
+                                  )}
+                                </div>
+                              )}
+
+                              <p className="leading-relaxed text-slate-300">
+                                {event.vlm_verification.confidence_note}
+                              </p>
+
+                              {event.vlm_verification.evidence_frames.length > 0 && (
+                                <div className="flex flex-wrap items-center gap-1">
+                                  <span className="mr-1 text-[10px] text-slate-400">Frames:</span>
+                                  {event.vlm_verification.evidence_frames.map((frameNum) => {
+                                    const ts =
+                                      event.vlm_verification?.grid_timestamps_ms?.[frameNum - 1];
+                                    return (
+                                      <button
+                                        key={frameNum}
+                                        type="button"
+                                        onClick={() => {
+                                          if (typeof ts === 'number') handleSeekTo(ts);
+                                        }}
+                                        title={
+                                          typeof ts === 'number'
+                                            ? `Seek to ${formatTimestampMs(ts)}`
+                                            : undefined
+                                        }
+                                        className="cursor-pointer rounded border border-cyan-500/35 bg-cyan-500/10 px-1.5 py-0.5 font-mono text-[10px] text-cyan-300 hover:bg-cyan-500/20"
+                                      >
+                                        F{frameNum}
+                                        {typeof ts === 'number' ? ` ${formatTimestampMs(ts)}` : ''}
+                                      </button>
+                                    );
+                                  })}
+                                </div>
+                              )}
+
+                              <p className="font-mono text-[9px] text-slate-500">
+                                Model: {event.vlm_verification.model}
+                                {event.vlm_verification.verified_at
+                                  ? ` · ${new Date(event.vlm_verification.verified_at).toLocaleTimeString()}`
+                                  : ''}
+                              </p>
+                            </div>
+                          )}
+                        </div>
 
                         <button
                           type="button"

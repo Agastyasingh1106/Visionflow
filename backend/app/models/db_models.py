@@ -202,6 +202,7 @@ class Event(Base):
     title: Mapped[str] = mapped_column(String(255), nullable=False)
     description: Mapped[str] = mapped_column(Text, nullable=False)
     steps_json: Mapped[list[dict[str, Any]] | None] = mapped_column(JSON, nullable=True)
+    vlm_verification_json: Mapped[dict[str, Any] | None] = mapped_column(JSON, nullable=True)
     review_status: Mapped[str] = mapped_column(
         String(32), nullable=False, default="unreviewed"
     )

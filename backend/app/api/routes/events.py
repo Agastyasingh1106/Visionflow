@@ -15,6 +15,7 @@ from app.schemas.api_schemas import (
     EventResponse,
     EventStepResponse,
     GraphResponse,
+    VLMVerificationResponse,
 )
 from app.services.event_reconstructor import reconstruct_events
 from app.services.graph_builder import build_event_graph
@@ -39,6 +40,11 @@ def _serialize_event(event: Event) -> EventResponse:
         for part in event.participants
     ]
     steps = [EventStepResponse.model_validate(step) for step in (event.steps_json or [])]
+    vlm_verification = (
+        VLMVerificationResponse.model_validate(event.vlm_verification_json)
+        if event.vlm_verification_json
+        else None
+    )
 
     return EventResponse(
         id=event.id,
@@ -54,6 +60,7 @@ def _serialize_event(event: Event) -> EventResponse:
         participants=participants,
         steps=steps,
         evidence=evidence_items,
+        vlm_verification=vlm_verification,
     )
 
 

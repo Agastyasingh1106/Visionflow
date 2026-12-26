@@ -16,6 +16,7 @@ EventType = Literal[
     "restricted_zone_entry",
     "shelf_interaction_sequence",
     "potential_concealment_sequence",
+    "vlm_concealment_candidate",
     "general_activity_sequence",
 ]
 ReviewStatus = Literal[
@@ -168,6 +169,38 @@ class EventEvidenceResponse(BaseModel):
     image_url: str
 
 
+VLMStatus = Literal["verified", "unavailable", "disabled", "parse_error", "error"]
+
+
+class VLMVerificationResponse(BaseModel):
+    vlm_status: VLMStatus
+    model: str
+    item_placed_into_clothing_or_bag: bool | None = None
+    location_on_body: str | None = None
+    evidence_frames: list[int] = []
+    confidence_note: str
+    grid_timestamps_ms: list[int] = []
+    verified_at: str | None = None
+    raw_response: str | None = None
+    error: str | None = None
+
+
+class VLMScanWindowResult(BaseModel):
+    track_id: str | None = None
+    start_ms: int
+    end_ms: int
+    event_code: str | None = None
+    event_id: uuid.UUID | None = None
+    verification: VLMVerificationResponse
+
+
+class VLMScanResponse(BaseModel):
+    status: VLMStatus
+    windows_scanned: int
+    events_created: int
+    results: list[VLMScanWindowResult] = []
+
+
 class EventResponse(BaseModel):
     id: uuid.UUID
     video_id: uuid.UUID
@@ -182,6 +215,7 @@ class EventResponse(BaseModel):
     participants: list[EventParticipantResponse] = []
     steps: list[EventStepResponse] = []
     evidence: list[EventEvidenceResponse] = []
+    vlm_verification: VLMVerificationResponse | None = None
 
 
 class GraphNode(BaseModel):

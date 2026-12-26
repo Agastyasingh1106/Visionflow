@@ -5,7 +5,7 @@ from contextlib import asynccontextmanager
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
-from app.api.routes import anomaly, detections, events, interactions, tracks, videos, zones
+from app.api.routes import anomaly, detections, events, interactions, tracks, verification, videos, zones
 from app.core.config import settings
 from app.core.database import Base, engine
 from app.core.migrations import run_schema_migrations
@@ -52,6 +52,7 @@ app.include_router(tracks.router, prefix="/api")
 app.include_router(zones.router, prefix="/api")
 app.include_router(interactions.router, prefix="/api")
 app.include_router(events.router, prefix="/api")
+app.include_router(verification.router, prefix="/api")
 app.include_router(anomaly.router, prefix="/api")
 
 

@@ -31,6 +31,11 @@ def run_schema_migrations(engine: Engine) -> None:
             if "steps_json" not in existing_event_cols:
                 logger.info("Running migration: ALTER TABLE events ADD COLUMN steps_json JSON")
                 conn.execute(text("ALTER TABLE events ADD COLUMN steps_json JSON"))
+            if "vlm_verification_json" not in existing_event_cols:
+                logger.info(
+                    "Running migration: ALTER TABLE events ADD COLUMN vlm_verification_json JSON"
+                )
+                conn.execute(text("ALTER TABLE events ADD COLUMN vlm_verification_json JSON"))
 
         # Phase 4: anomaly detection tables
         if "anomaly_rules" not in tables:

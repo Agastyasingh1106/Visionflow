@@ -5,6 +5,8 @@ import type {
   InteractionItem,
   TrackedObjectItem,
   VideoItem,
+  VLMScanResponse,
+  VLMVerificationItem,
   ZoneItem,
   ZoneType,
 } from './types';
@@ -166,6 +168,44 @@ export async function fetchEvents(videoId: string): Promise<EventItem[]> {
   const res = await fetch(`${API_BASE_URL}/api/videos/${videoId}/events`);
   if (!res.ok) {
     throw new Error(`Failed to fetch events (${res.status})`);
+  }
+  return res.json();
+}
+
+export async function verifyEventWithVLM(
+  eventId: string
+): Promise<VLMVerificationItem> {
+  const res = await fetch(`${API_BASE_URL}/api/events/${eventId}/verify-vlm`, {
+    method: 'POST',
+  });
+  if (!res.ok) {
+    let detail = `Failed to run VLM verification (${res.status})`;
+    try {
+      const body = await res.json();
+      if (body?.detail) detail = String(body.detail);
+    } catch {
+      // ignore parse failure
+    }
+    throw new Error(detail);
+  }
+  return res.json();
+}
+
+export async function scanVideoWithVLM(
+  videoId: string
+): Promise<VLMScanResponse> {
+  const res = await fetch(`${API_BASE_URL}/api/videos/${videoId}/scan-vlm`, {
+    method: 'POST',
+  });
+  if (!res.ok) {
+    let detail = `Failed to scan video with VLM (${res.status})`;
+    try {
+      const body = await res.json();
+      if (body?.detail) detail = String(body.detail);
+    } catch {
+      // ignore parse failure
+    }
+    throw new Error(detail);
   }
   return res.json();
 }

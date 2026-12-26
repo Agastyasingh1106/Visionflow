@@ -32,6 +32,20 @@ class Settings:
     ANOMALY_PRIORITY_CONF_WEIGHT: float = float(os.getenv("ANOMALY_PRIORITY_CONF_WEIGHT", "0.4"))
     ANOMALY_PRIORITY_TRACK_WEIGHT: float = float(os.getenv("ANOMALY_PRIORITY_TRACK_WEIGHT", "0.2"))
 
+    # Stage 2 VLM verification (LM Studio OpenAI-compatible server)
+    VLM_ENABLED: bool = os.getenv("VLM_ENABLED", "true").strip().lower() in {
+        "1",
+        "true",
+        "yes",
+        "on",
+    }
+    _raw_vlm_url: str = os.getenv("VLM_BASE_URL", "http://localhost:1234/v1").strip().rstrip("/")
+    VLM_BASE_URL: str = (
+        _raw_vlm_url if _raw_vlm_url.endswith("/v1") else f"{_raw_vlm_url}/v1"
+    )
+    VLM_MODEL: str = os.getenv("VLM_MODEL", "qwen2.5-vl-3b-instruct")
+    VLM_TIMEOUT_SECONDS: int = int(os.getenv("VLM_TIMEOUT_SECONDS", "90"))
+
     CORS_ORIGINS: list[str] = [
         origin.strip()
         for origin in os.getenv(

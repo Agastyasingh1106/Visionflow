@@ -68,6 +68,11 @@ export const EVENT_META: Record<
     badgeClass: 'bg-rose-500/15 text-rose-200 border-rose-500/40',
     borderClass: 'border-rose-500/35',
   },
+  vlm_concealment_candidate: {
+    label: 'VLM Concealment Candidate',
+    badgeClass: 'bg-violet-500/15 text-violet-200 border-violet-500/40',
+    borderClass: 'border-violet-500/35',
+  },
   restricted_zone_entry: {
     label: 'Restricted Zone Entry',
     badgeClass: 'bg-amber-500/15 text-amber-200 border-amber-500/40',
